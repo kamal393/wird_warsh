@@ -1,12 +1,10 @@
 
-
 name: Build Moroccan Warsh APK
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: read
@@ -31,18 +29,32 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Check Flutter
-        run: flutter doctor -v
+      - name: Find Flutter project
+        shell: bash
+        run: |
+          PROJECT_DIR=$(find . -name pubspec.yaml \
+            -not -path '*/.dart_tool/*' \
+            -print -quit | xargs dirname)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: pubspec.yaml not found!"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "Flutter project: $PROJECT_DIR"
 
       - name: Install dependencies
         run: flutter pub get
+        working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Build ARM64 APK
         run: flutter build apk --release --split-per-abi
+        working-directory: ${{ env.PROJECT_DIR }}
 
-      - name: Upload ARM64 APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Wird-Warsh-ARM64
-          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           if-no-files-found: error

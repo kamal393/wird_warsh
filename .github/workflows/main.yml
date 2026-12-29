@@ -29,20 +29,29 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Find Flutter project
+      - name: Extract Flutter project
         shell: bash
         run: |
-          PROJECT_DIR=$(find . -name pubspec.yaml \
+          ZIP_FILE=$(find . -maxdepth 1 -iname '*.zip' -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Project ZIP not found"
+            exit 1
+          fi
+
+          mkdir extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          PROJECT_DIR=$(find extracted -name pubspec.yaml \
             -not -path '*/.dart_tool/*' \
-            -print -quit | xargs dirname)
+            -print -quit | xargs -r dirname)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: pubspec.yaml not found!"
+            echo "pubspec.yaml not found in ZIP"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
-          echo "Flutter project: $PROJECT_DIR"
 
       - name: Install dependencies
         run: flutter pub get

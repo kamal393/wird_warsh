@@ -16,18 +16,15 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Download repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Install Java
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 3. Install Flutter
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -35,7 +32,6 @@ jobs:
           channel: stable
           cache: true
 
-      # 4. Extract Flutter project
       - name: Extract Flutter project
         shell: bash
         run: |
@@ -62,17 +58,10 @@ jobs:
 
           PROJECT_DIR=$(dirname "$PUBSPEC")
 
-          if [ ! -f "$PROJECT_DIR/lib/main.dart" ]; then
-            echo "ERROR: Original main.dart not found"
-            exit 1
-          fi
+          test -f "$PROJECT_DIR/lib/main.dart"
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Flutter project found: $PROJECT_DIR"
-
-      # 5. Generate modern Android V2
-      # Preserve original Flutter application code
       - name: Generate modern Android V2
         shell: bash
         run: |
@@ -89,23 +78,70 @@ jobs:
 
           cp "$RUNNER_TEMP/original_main.dart" lib/main.dart
 
-          test -f lib/main.dart
-          echo "Original application code preserved."
-
         working-directory: ${{ env.PROJECT_DIR }}
 
-      # 6. Configure Android permissions
-      - name: Configure Android permissions
+      - name: Fix Dart and Android NDK
+        shell: bash
         run: |
-          python3 scripts/configure_android.py
+          set -e
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          # Fix Arabic digit conversion in Dart
+          dart = Path("lib/main.dart")
+          source = dart.read_text(encoding="utf-8")
+
+          old = "replaceAll(RegExp('[٠-٩]'),"
+          new = "replaceAllMapped(RegExp('[٠-٩]'),"
+
+          if old not in source:
+              raise SystemExit(
+                  "Expected Arabic digit replaceAll expression not found"
+              )
+
+          source = source.replace(old, new, 1)
+          dart.write_text(source, encoding="utf-8")
+
+          print("Dart replaceAllMapped fix applied.")
+
+          # Set required Android NDK version
+          gradle = Path("android/app/build.gradle.kts")
+          config = gradle.read_text(encoding="utf-8")
+
+          ndk = 'ndkVersion = "27.0.12077973"'
+
+          if ndk not in config:
+              config, count = re.subn(
+                  r'android\s*\{',
+                  'android {\n    ' + ndk,
+                  config,
+                  count=1
+              )
+
+              if count != 1:
+                  raise SystemExit("Could not configure Android NDK")
+
+          gradle.write_text(config, encoding="utf-8")
+
+          print("Android NDK 27 configured.")
+          PY
+
         working-directory: ${{ env.PROJECT_DIR }}
 
-      # 7. Install Flutter dependencies
+      - name: Configure Android permissions
+        run: python3 scripts/configure_android.py
+        working-directory: ${{ env.PROJECT_DIR }}
+
       - name: Install dependencies
         run: flutter pub get
         working-directory: ${{ env.PROJECT_DIR }}
 
-      # 8. Build ARM64 APK
+      - name: Check Dart code
+        run: flutter analyze --no-pub
+        working-directory: ${{ env.PROJECT_DIR }}
+
       - name: Build ARM64 APK
         run: |
           flutter build apk \
@@ -114,31 +150,25 @@ jobs:
             --split-per-abi
         working-directory: ${{ env.PROJECT_DIR }}
 
-      # 9. Verify APK
       - name: Verify APK
         shell: bash
         run: |
           APK="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
 
           if [ ! -s "$APK" ]; then
-            echo "ERROR: ARM64 APK not found"
+            echo "ERROR: APK not found"
             exit 1
           fi
 
           SIZE=$(stat -c%s "$APK")
-          SIZE_MB=$((SIZE / 1024 / 1024))
-
-          echo "APK size: ${SIZE_MB} MB"
+          echo "APK size: $((SIZE / 1024 / 1024)) MB"
 
           if [ "$SIZE" -ge 26214400 ]; then
-            echo "::warning::APK exceeds the 25 MB target"
-          else
-            echo "APK is below 25 MB"
+            echo "::warning::APK exceeds 25 MB"
           fi
 
         working-directory: ${{ env.PROJECT_DIR }}
 
-      # 10. Upload APK
       - name: Upload ARM64 APK
         uses: actions/upload-artifact@v4
         with:
